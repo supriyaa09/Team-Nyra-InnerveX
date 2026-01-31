@@ -93,19 +93,23 @@ const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
  * @param {Array<object>} contacts - Array of contact objects, each with a 'phone' property
  * @param {Location.LocationObject} location - The user's last known location
  * @param {string} customMessage - Optional custom message prefix
+ * @param {boolean} silent - If true, suppresses UI alerts (for automatic backup SMS after calls)
  * @returns {Promise<object>} Result object with success status and details
  */
-const sendEmergencySMS = async (contacts, location, customMessage = null) => {
+const sendEmergencySMS = async (contacts, location, customMessage = null, silent = false) => {
   console.log('📱 SMS Service: Starting emergency SMS...');
   console.log('📱 SMS Service: Platform:', Platform.OS);
   console.log('📱 SMS Service: Contacts received:', contacts?.length || 0);
   console.log('📱 SMS Service: Location received:', location ? 'Yes' : 'No');
   console.log('📱 SMS Service: Custom message:', customMessage || 'None');
+  console.log('📱 SMS Service: Silent mode:', silent ? 'Yes (no alerts)' : 'No (show alerts)');
 
   // Validate inputs
   if (!contacts || contacts.length === 0) {
     console.log('📱 SMS Service: No contacts provided');
-    Alert.alert('SMS Error', 'No emergency contacts found. Please add contacts first.');
+    if (!silent) {
+      Alert.alert('SMS Error', 'No emergency contacts found. Please add contacts first.');
+    }
     return { success: false, sent: 0, failed: 0, total: 0 };
   }
 
@@ -124,7 +128,9 @@ const sendEmergencySMS = async (contacts, location, customMessage = null) => {
 
   if (phoneNumbers.length === 0) {
     console.log('📱 SMS Service: No valid phone numbers found');
-    Alert.alert('SMS Error', 'No valid phone numbers found in emergency contacts.');
+    if (!silent) {
+      Alert.alert('SMS Error', 'No valid phone numbers found in emergency contacts.');
+    }
     return { success: false, sent: 0, failed: 0, total: 0 };
   }
 
@@ -158,11 +164,13 @@ const sendEmergencySMS = async (contacts, location, customMessage = null) => {
 
   if (!hasPermission) {
     console.warn('⚠️ SMS Service: SMS permission denied, falling back to manual SMS');
-    Alert.alert(
-      'Permission Required',
-      'SMS permission is required for automatic alerts. Opening manual SMS composer instead.',
-      [{ text: 'OK' }]
-    );
+    if (!silent) {
+      Alert.alert(
+        'Permission Required',
+        'SMS permission is required for automatic alerts. Opening manual SMS composer instead.',
+        [{ text: 'OK' }]
+      );
+    }
     const success = await sendManualSMS(phoneNumbers, message);
     return {
       success,
@@ -204,31 +212,33 @@ const sendEmergencySMS = async (contacts, location, customMessage = null) => {
   console.log(`✅ SMS Service: Sent: ${sentCount}/${phoneNumbers.length}`);
   console.log(`❌ SMS Service: Failed: ${failedCount}/${phoneNumbers.length}`);
 
-  // Show user-friendly alert
-  if (sentCount === phoneNumbers.length) {
-    Alert.alert(
-      'Emergency SMS Sent',
-      `Successfully sent emergency alerts to ${sentCount} contact${sentCount > 1 ? 's' : ''}.`,
-      [{ text: 'OK' }]
-    );
-  } else if (sentCount > 0) {
-    Alert.alert(
-      'Partial Success',
-      `Sent to ${sentCount} contact${sentCount > 1 ? 's' : ''}, but ${failedCount} failed. Check your signal and try again.`,
-      [{ text: 'OK' }]
-    );
-  } else {
-    Alert.alert(
-      'SMS Failed',
-      'Failed to send emergency SMS. Please check your signal or try manual SMS.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Try Manual SMS',
-          onPress: () => sendManualSMS(phoneNumbers, message)
-        }
-      ]
-    );
+  // Show user alerts (only if not in silent mode)
+  if (!silent) {
+    if (sentCount === phoneNumbers.length) {
+      Alert.alert(
+        'Emergency SMS Sent',
+        `Successfully sent emergency alerts to ${sentCount} contact${sentCount > 1 ? 's' : ''}.`,
+        [{ text: 'OK' }]
+      );
+    } else if (sentCount > 0) {
+      Alert.alert(
+        'Partial Success',
+        `Sent to ${sentCount} contact${sentCount > 1 ? 's' : ''}, but ${failedCount} failed. Check your signal and try again.`,
+        [{ text: 'OK' }]
+      );
+    } else {
+      Alert.alert(
+        'SMS Failed',
+        'Failed to send emergency SMS. Please check your signal or try manual SMS.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Try Manual SMS',
+            onPress: () => sendManualSMS(phoneNumbers, message)
+          }
+        ]
+      );
+    }
   }
 
   return {

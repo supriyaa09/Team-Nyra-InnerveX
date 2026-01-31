@@ -1,5 +1,6 @@
 import * as Location from 'expo-location';
 import * as SMS from 'expo-sms';
+import { NativeModules, Platform } from 'react-native';
 import { db, auth } from '../firebase.config';
 import {
     collection,
@@ -15,13 +16,31 @@ import {
 } from 'firebase/firestore';
 import { signInAnonymously } from 'firebase/auth';
 
+const { SmsModule } = NativeModules;
+
 let locationSubscription = null;
 let nearbyUsersUnsubscribe = null;
 let currentUserLocation = null;
 let isLocationSharing = false;
 
-// Calculate distance between two coordinates using Haversine formula
+// Calculate distance between two coordinates using Haversine formula with validation
 const calculateDistance = (lat1, lon1, lat2, lon2) => {
+    // Validate coordinates
+    if (!lat1 || !lon1 || !lat2 || !lon2) {
+        console.warn('Invalid coordinates for distance calculation');
+        return Infinity;
+    }
+    
+    if (Math.abs(lat1) > 90 || Math.abs(lat2) > 90) {
+        console.warn('Invalid latitude values');
+        return Infinity;
+    }
+    
+    if (Math.abs(lon1) > 180 || Math.abs(lon2) > 180) {
+        console.warn('Invalid longitude values');
+        return Infinity;
+    }
+
     const R = 6371e3; // Earth's radius in meters
     const φ1 = lat1 * Math.PI / 180;
     const φ2 = lat2 * Math.PI / 180;
@@ -33,7 +52,23 @@ const calculateDistance = (lat1, lon1, lat2, lon2) => {
         Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 
-    return R * c; // Distance in meters
+    const distance = R * c; // Distance in meters
+    
+    // Additional accuracy check - account for GPS accuracy
+    return Math.round(distance * 10) / 10; // Round to 0.1m precision
+};
+
+// Get current user location
+export const getCurrentUserLocation = () => {
+    return currentUserLocation;
+};
+
+// Get sharing status
+export const getSharingStatus = () => {
+    return {
+        isSharing: isLocationSharing,
+        location: currentUserLocation,
+    };
 };
 
 // Start sharing location with NYRA community
@@ -323,29 +358,53 @@ export const sendSOSToNearby = async (message = 'Emergency! I need help!', sende
         const result = await getNearbyUsers(2000);
 
         // Send SMS to users who have phone numbers
-        const phoneNumbers = result.users
-            .filter(user => user.phoneNumber)
-            .map(user => user.phoneNumber);
+        const usersWithPhones = result.users.filter(user => user.phoneNumber);
 
-        if (phoneNumbers.length > 0 && isAvailable) {
+        let smsCount = 0;
+        if (usersWithPhones.length > 0) {
             const mapsLink = `https://maps.google.com/?q=${currentUserLocation.latitude},${currentUserLocation.longitude}`;
-            const smsBody = `🆘 EMERGENCY ALERT from ${senderName}\\n${message}\\n\\nLocation: ${mapsLink}\\n\\nSent via NYRA Safety App`;
+            const smsBody = `🆘 EMERGENCY ALERT from ${senderName}\n${message}\n\nLocation: ${mapsLink}\n\nSent via NYRA Safety App`;
 
-            try {
-                await SMS.sendSMSAsync(phoneNumbers, smsBody);
-                console.log(`📱 SMS sent to ${phoneNumbers.length} users`);
-            } catch (smsError) {
-                console.error('SMS sending failed:', smsError);
-                // Continue even if SMS fails
+            // Use native SMS module for automatic sending on Android
+            if (Platform.OS === 'android' && SmsModule) {
+                console.log(`📱 Sending automatic SOS to ${usersWithPhones.length} users...`);
+                
+                for (const user of usersWithPhones) {
+                    try {
+                        await SmsModule.sendSms(user.phoneNumber, smsBody);
+                        smsCount++;
+                        console.log(`✅ SOS SMS sent to ${user.name} (${user.phoneNumber})`);
+                        
+                        // Add 1 second delay between SMS to avoid carrier blocking
+                        if (smsCount < usersWithPhones.length) {
+                            await new Promise(resolve => setTimeout(resolve, 1000));
+                        }
+                    } catch (smsError) {
+                        console.error(`❌ Failed to send SMS to ${user.phoneNumber}:`, smsError);
+                    }
+                }
+            } else {
+                // Fallback for iOS - open SMS composer
+                const isAvailable = await SMS.isAvailableAsync();
+                if (isAvailable) {
+                    try {
+                        const phoneNumbers = usersWithPhones.map(u => u.phoneNumber);
+                        await SMS.sendSMSAsync(phoneNumbers, smsBody);
+                        smsCount = phoneNumbers.length;
+                        console.log(`📱 SMS composer opened for ${phoneNumbers.length} users`);
+                    } catch (smsError) {
+                        console.error('SMS sending failed:', smsError);
+                    }
+                }
             }
         }
 
-        console.log(`🆘 SOS sent to ${result.count} nearby users (${phoneNumbers.length} via SMS)`);
+        console.log(`🆘 SOS sent to ${result.count} nearby users (${smsCount} via SMS)`);
 
         return {
             success: true,
             message: `SOS sent to ${result.count} nearby NYRA users`,
-            smsCount: phoneNumbers.length,
+            smsCount: smsCount,
             recipientCount: result.count,
             alertId: sosRef.id,
         };
@@ -373,12 +432,66 @@ export const sendMessageToUser = async (userId, message) => {
     }
 };
 
-// Get current sharing status
-export const getSharingStatus = () => {
-    return {
-        isSharing: isLocationSharing,
-        location: currentUserLocation,
-    };
+// Send automatic SMS alert to specific user when triggered
+export const sendAlertToUser = async (targetUser, alertMessage, senderName = 'NYRA User') => {
+    try {
+        if (!targetUser.phoneNumber) {
+            throw new Error('User does not have a phone number');
+        }
+
+        if (!currentUserLocation) {
+            throw new Error('Location not available');
+        }
+
+        const mapsLink = `https://maps.google.com/?q=${currentUserLocation.latitude},${currentUserLocation.longitude}`;
+        const distance = targetUser.distance < 1000 
+            ? `${targetUser.distance}m` 
+            : `${(targetUser.distance / 1000).toFixed(1)}km`;
+        
+        const smsBody = `🚨 NYRA ALERT from ${senderName}\n${alertMessage}\n\nMy Location: ${mapsLink}\nDistance: ${distance} away\n\nOpen NYRA app for details`;
+
+        // Send SMS automatically using native module (Android)
+        if (Platform.OS === 'android' && SmsModule) {
+            console.log(`📱 Sending automatic alert to ${targetUser.name} (${targetUser.phoneNumber})...`);
+            console.log(`✅ SmsModule available: ${!!SmsModule}`);
+            
+            try {
+                // Call native module - it returns a Promise
+                await SmsModule.sendSms(targetUser.phoneNumber, smsBody);
+                
+                console.log(`✅ Alert SMS sent to ${targetUser.name}`);
+                
+                return {
+                    success: true,
+                    message: `Alert sent to ${targetUser.name}`,
+                    sentViaAutomatic: true
+                };
+            } catch (error) {
+                console.error(`❌ SmsModule error:`, error);
+                throw error;
+            }
+        } else {
+            console.log(`📱 Falling back to SMS composer (Platform: ${Platform.OS}, SmsModule: ${!!SmsModule})`);
+
+            // Fallback for iOS - open SMS composer
+            const isAvailable = await SMS.isAvailableAsync();
+            if (!isAvailable) {
+                throw new Error('SMS not available on this device');
+            }
+            
+            await SMS.sendSMSAsync([targetUser.phoneNumber], smsBody);
+            console.log(`📱 SMS composer opened for ${targetUser.name}`);
+            
+            return {
+                success: true,
+                message: `SMS composer opened for ${targetUser.name}`,
+                sentViaAutomatic: false
+            };
+        }
+    } catch (error) {
+        console.error('Error sending alert to user:', error);
+        return { success: false, error: error.message };
+    }
 };
 
 // Update location periodically (call this in background)

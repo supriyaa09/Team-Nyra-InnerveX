@@ -1,5 +1,5 @@
 import { Platform, PermissionsAndroid, Alert, Linking } from 'react-native';
-import { Audio } from 'expo-av';
+import { AudioRecorder } from 'expo-audio';
 
 /**
  * Permissions Service
@@ -198,9 +198,8 @@ const checkAudioPermission = async () => {
     console.log('🔐 Permissions Service: Checking audio recording permission...');
 
     try {
-        const { status } = await Audio.getPermissionsAsync();
-        const granted = status === 'granted';
-        console.log('🔐 Permissions Service: Audio recording permission status:', status);
+        const { granted } = await AudioRecorder.getPermissionsAsync();
+        console.log('🔐 Permissions Service: Audio recording permission status:', granted ? 'granted' : 'denied');
         return granted;
     } catch (error) {
         console.error('❌ Permissions Service: Error checking audio recording permission:', error);
@@ -216,11 +215,10 @@ const requestAudioPermission = async () => {
     console.log('🔐 Permissions Service: Requesting audio recording permission...');
 
     try {
-        const { status } = await Audio.requestPermissionsAsync();
-        const isGranted = status === 'granted';
-        console.log('🔐 Permissions Service: Audio recording permission result:', status);
+        const { granted } = await AudioRecorder.requestPermissionsAsync();
+        console.log('🔐 Permissions Service: Audio recording permission result:', granted ? 'granted' : 'denied');
 
-        if (!isGranted) {
+        if (!granted) {
             console.warn('⚠️ Permissions Service: Audio recording permission denied by user');
             Alert.alert(
                 'Permission Denied',
@@ -235,7 +233,7 @@ const requestAudioPermission = async () => {
             );
         }
 
-        return isGranted;
+        return granted;
     } catch (error) {
         console.error('❌ Permissions Service: Error requesting audio recording permission:', error);
         Alert.alert('Permission Error', 'Failed to request audio recording permission. Please try again.');

@@ -60,24 +60,47 @@ const triggerAlertProcedure = async () => {
       if (!hasPhonePermission) {
         console.warn('⚠️ Phone call permission not granted, skipping calls');
       } else {
-        // Define callback to send SMS when call ends (dual protection)
+        // Define callback to send SMS when call ends (DUAL PROTECTION LAYER)
         const onCallEnded = async () => {
+          console.log('🔔 CALLBACK TRIGGERED: Call ended, activating SMS backup layer');
           if (settings.sendSmsAlerts) {
-            console.log('🔄 Dual Protection: Sending backup SMS after call ended');
+            console.log('📱 🔐 DUAL PROTECTION: Sending automatic SMS after call ended');
             try {
-              await smsService.sendEmergencySMS(contacts, location);
-              console.log('✅ Backup SMS sent successfully after call');
+              // Ensure SMS permission is granted
+              const hasSmsPermission = await permissionsService.ensureSmsPermission();
+              if (!hasSmsPermission) {
+                console.error('❌ SMS permission not granted, cannot send backup SMS');
+                return;
+              }
+              
+              // Send SMS to all emergency contacts (AUTOMATIC - NO COMPOSER, SILENT MODE)
+              console.log('📱 Sending automatic SMS to all emergency contacts (silent mode)...');
+              const smsResult = await smsService.sendEmergencySMS(contacts, location, null, true);
+              if (smsResult && smsResult.success) {
+                console.log('✅ 🔐 DUAL PROTECTION SMS sent successfully after call ended');
+              } else {
+                console.error('❌ Failed to send backup SMS after call');
+              }
             } catch (error) {
-              console.error('❌ Error sending backup SMS:', error);
+              console.error('❌ Error sending backup SMS after call:', error);
             }
+          } else {
+            console.log('📱 SMS alerts disabled in settings, skipping backup SMS');
           }
         };
         
+        // Set the callback BEFORE making calls (CRITICAL for dual protection)
+        console.log('📞 🔐 Setting up dual protection: Calls + SMS after call ends');
+        phoneCallService.setCallEndedCallback(onCallEnded);
+        
+        // Make emergency calls
+        console.log('📞 Making emergency calls...');
         const callResult = await phoneCallService.makeEmergencyCalls(contacts, location, onCallEnded);
         callsSuccessful = callResult && callResult.success && callResult.called > 0;
         
         if (callsSuccessful) {
           console.log(`✅ Emergency calls succeeded: ${callResult.called} contact(s) called`);
+          console.log('📱 🔐 SMS will be automatically sent when call ends (DUAL PROTECTION)');
           // SMS will be automatically sent when call ends via callback
           return; // Exit early since SMS is handled by callback
         } else {

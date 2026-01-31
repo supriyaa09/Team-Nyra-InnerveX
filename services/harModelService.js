@@ -1,6 +1,8 @@
 import { loadSettings } from './storageService';
+// import tfliteService from './tfliteModelService'; // Temporarily disabled - missing dependencies
 
 const SENSOR_DATA_BUFFER_SIZE = 25; // ~2.5 seconds of data at 10Hz
+const ML_ENABLED = false; // Toggle ML predictions - disabled until dependencies installed
 
 // Adjusted thresholds for realistic sensor variance values
 const BASE_MOVEMENT_THRESHOLD_IDLE = 0.5;      // Minimal movement when stationary
@@ -45,6 +47,10 @@ class HARModelService {
     this.activityChangeCount = 0;
     this.sensorUnsubscribe = null;
 
+    // ML Model state
+    this.mlModelReady = false;
+    this.useMLPrediction = ML_ENABLED;
+
     // Enhanced sudden stop detection variables
     this.movementHistory = []; // Track movement levels over time
     this.highMovementDuration = 0; // How long we've been in high movement
@@ -56,6 +62,26 @@ class HARModelService {
     this._refreshSettings();
     // Refresh settings every 30 seconds in case they change
     setInterval(this._refreshSettings, 30000);
+    
+    // Initialize ML model
+    if (this.useMLPrediction) {
+      this._initializeMLModel();
+    }
+  }
+
+  async _initializeMLModel() {
+    try {
+      console.log('🤖 Initializing ML model for HAR...');
+      this.mlModelReady = await tfliteService.initialize();
+      if (this.mlModelReady) {
+        console.log('✅ ML model ready for predictions');
+      } else {
+        console.warn('⚠️ ML model initialization failed, will use rule-based fallback');
+      }
+    } catch (error) {
+      console.error('❌ ML model initialization error:', error);
+      this.mlModelReady = false;
+    }
   }
 
   start() {
@@ -132,7 +158,7 @@ class HARModelService {
    * @param {object} sensorData - An object like { ax, ay, az, gx, gy, gz }.
    * @returns {object} An object like { activity, confidence, anomaly }.
    */
-  predictActivity(sensorData) {
+  async predictActivity(sensorData) {
     // Validate sensor data
     if (!sensorData || typeof sensorData !== 'object') {
       console.warn('⚠️ HAR: Invalid sensor data received');
@@ -197,6 +223,41 @@ class HARModelService {
     const accelVariance = this._calculateVariance(accelWithoutGravity);
     const gyroVariance = this._calculateVariance(gyroMagnitudes);
 
+    // Try ML prediction first if enabled and model is ready
+    if (this.useMLPrediction && this.mlModelReady && this.sensorDataBuffer.length >= 25) {
+      try {
+        const mlPrediction = await tfliteService.predict(this.sensorDataBuffer);
+        
+        // Use ML prediction if confidence is high enough
+        if (mlPrediction.confidence > 0.5) {
+          const newActivity = mlPrediction.activity;
+          const confidence = mlPrediction.confidence;
+          
+          // Log significant predictions
+          if (newActivity !== this.lastActivity) {
+            console.log(`🎯 ML Prediction: ${newActivity} (${(confidence * 100).toFixed(1)}%) in ${mlPrediction.inferenceTimeMs}ms`);
+          }
+          
+          // Update state if activity changed
+          if (latestActivityState.name !== newActivity) {
+            this.lastActivity = newActivity;
+            latestActivityState = {
+              ...latestActivityState,
+              name: newActivity,
+              confidence: confidence,
+            };
+            notifyListeners();
+          }
+          
+          return latestActivityState;
+        }
+      } catch (mlError) {
+        console.warn('⚠️ ML prediction failed, falling back to rule-based:', mlError.message);
+        // Fall through to rule-based prediction
+      }
+    }
+
+    // Rule-based fallback (original logic)
     // Ensure variances are valid numbers
     const validAccelVariance = isFinite(accelVariance) ? accelVariance : 0;
     const validGyroVariance = isFinite(gyroVariance) ? gyroVariance : 0;

@@ -12,6 +12,11 @@ NYRA (Need Your Rapid Assistance) is an intelligent personal safety application 
 
 ## ✨ Key Features
 
+- **🔐 Dual Protection Alert System**: Emergency calls + automatic SMS backup for maximum reliability
+  - Automated emergency calls with pre-recorded voice messages
+  - Automatic SMS sent when call ends (no user interaction needed)
+  - Fail-safe fallback: SMS sent immediately if calls fail
+  - [Learn more about Dual Protection →](DUAL_PROTECTION_SYSTEM.md)
 - **🤖 AI-Powered Emergency Detection**: Advanced HAR algorithms analyze accelerometer and gyroscope data
 - **📍 Real-time Location Tracking**: GPS integration for precise emergency location sharing
 - **🚨 Automated Alert System**: Instant SMS and email notifications to emergency contacts

@@ -2,9 +2,26 @@ import { NativeModules, Platform, Alert, NativeEventEmitter } from 'react-native
 import { audioRecordingService } from './audioRecordingService';
 
 const { CallModule } = NativeModules;
-const callEventEmitter = Platform.OS === 'android' && CallModule 
-  ? new NativeEventEmitter(NativeModules.CallModule) 
-  : null;
+
+// Log CallModule availability on module load
+console.log('📞 CallModule Check:', {
+  exists: !!CallModule,
+  platform: Platform.OS,
+  allModules: Object.keys(NativeModules).filter(k => k.includes('Call') || k.includes('Sms'))
+});
+
+// Create event emitter for call events
+let callEventEmitter = null;
+if (Platform.OS === 'android' && CallModule) {
+  try {
+    callEventEmitter = new NativeEventEmitter(CallModule);
+    console.log('📞 CallModule event emitter initialized');
+  } catch (error) {
+    console.error('❌ Failed to initialize CallModule event emitter:', error);
+  }
+} else {
+  console.warn('⚠️ CallModule not available - Platform:', Platform.OS, 'CallModule exists:', !!CallModule);
+}
 
 /**
  * Phone Call Service
@@ -13,6 +30,7 @@ const callEventEmitter = Platform.OS === 'android' && CallModule
 
 // Callback for when emergency call ends
 let onCallEndedCallback = null;
+let callEndedSubscription = null;
 
 /**
  * Set callback to be triggered when emergency call ends
@@ -20,18 +38,32 @@ let onCallEndedCallback = null;
  * @param {Function} callback - Function to call when call ends
  */
 const setCallEndedCallback = (callback) => {
+  console.log('📞 Setting call ended callback');
   onCallEndedCallback = callback;
+  
+  // Remove existing subscription if any
+  if (callEndedSubscription) {
+    callEndedSubscription.remove();
+    callEndedSubscription = null;
+  }
+  
+  // Set up event listener for call ended
+  if (callEventEmitter && callback) {
+    console.log('📞 Subscribing to onEmergencyCallEnded event');
+    callEndedSubscription = callEventEmitter.addListener('onEmergencyCallEnded', () => {
+      console.log('📞 ✅ Emergency call ended - triggering callback for SMS');
+      if (onCallEndedCallback) {
+        try {
+          onCallEndedCallback();
+        } catch (error) {
+          console.error('❌ Error in call ended callback:', error);
+        }
+      }
+    });
+  } else if (!callEventEmitter) {
+    console.warn('⚠️ CallModule event emitter not available - SMS backup may not work');
+  }
 };
-
-// Listen for call ended events from native module
-if (callEventEmitter) {
-  callEventEmitter.addListener('onEmergencyCallEnded', () => {
-    console.log('📞 Emergency call ended - triggering backup SMS');
-    if (onCallEndedCallback) {
-      onCallEndedCallback();
-    }
-  });
-}
 
 /**
  * Makes emergency calls to all contacts
@@ -250,10 +282,23 @@ const canMakeCall = async () => {
   }
 };
 
+/**
+ * Cleanup function to remove event listeners
+ */
+const cleanup = () => {
+  console.log('📞 Cleaning up phone call service');
+  if (callEndedSubscription) {
+    callEndedSubscription.remove();
+    callEndedSubscription = null;
+  }
+  onCallEndedCallback = null;
+};
+
 export const phoneCallService = {
   makeEmergencyCalls,
   makeCall,
   canMakeCall,
   cleanPhoneNumber,
   setCallEndedCallback,
+  cleanup,
 };

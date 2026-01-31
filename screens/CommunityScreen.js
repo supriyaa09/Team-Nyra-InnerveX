@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, ScrollView, Alert, RefreshControl, TextInput as RNTextInput } from 'react-native';
+import { View, StyleSheet, ScrollView, Alert, RefreshControl, TextInput as RNTextInput, Linking } from 'react-native';
 import { Card, Button, Text, useTheme, Avatar, Chip, IconButton, Switch, Dialog, Portal, TextInput } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Animatable from 'react-native-animatable';
@@ -12,6 +12,7 @@ import {
     getSharingStatus,
     subscribeToNearbyUsers,
     unsubscribeFromNearbyUsers,
+    sendAlertToUser,
 } from '../services/communityService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -102,18 +103,23 @@ export default function CommunityScreen() {
     };
 
     const handleSendSOS = () => {
+        const usersWithPhones = nearbyUsers.filter(u => u.phoneNumber).length;
+        
         Alert.alert(
-            '🆘 Send SOS',
-            `Send emergency alert to ${nearbyUsers.length} nearby NYRA users?\n\nThis will send SMS to users within 2km with your location.`,
+            '🆘 Send SOS Alert',
+            `This will send an automatic emergency SMS to ${usersWithPhones} nearby users with phone numbers.\n\nAll ${nearbyUsers.length} users will be alerted in the app.\n\nAre you sure you want to proceed?`,
             [
                 { text: 'Cancel', style: 'cancel' },
                 {
                     text: 'Send SOS',
                     style: 'destructive',
                     onPress: async () => {
-                        const result = await sendSOSToNearby(`Emergency! I need help!`, userName);
+                        const result = await sendSOSToNearby(`🆘 EMERGENCY! I need help immediately!`, userName);
                         if (result.success) {
-                            Alert.alert('SOS Sent!', `${result.message}\n\nSMS sent to ${result.smsCount} users`);
+                            Alert.alert(
+                                'SOS Sent Successfully!', 
+                                `Alert sent to ${result.recipientCount} nearby users\nAutomatic SMS sent to ${result.smsCount} users\n\nHelp is on the way!`
+                            );
                         } else {
                             Alert.alert('Error', result.error || 'Could not send SOS');
                         }
@@ -140,25 +146,54 @@ export default function CommunityScreen() {
     };
 
     const handleContactUser = (user) => {
+        const distanceText = user.distance < 1000 
+            ? `${user.distance}m` 
+            : `${(user.distance / 1000).toFixed(1)}km`;
+        
         Alert.alert(
-            `Contact ${user.name} `,
-            `User is ${user.distance}m away`,
+            `📍 ${user.name}`,
+            `Distance: ${distanceText} away\nStatus: ${user.status.toUpperCase()}\nAccuracy: ±${Math.round(user.accuracy)}m\n${user.phoneNumber ? `Phone: ${user.phoneNumber}` : ''}`,
             [
                 { text: 'Cancel', style: 'cancel' },
                 {
-                    text: 'Send Message',
-                    onPress: () => {
-                        Alert.alert('Feature Coming Soon', 'Direct messaging will be available in the next update.');
-                    },
+                    text: '📱 Send Alert SMS',
+                    onPress: () => handleSendAlertToUser(user),
                 },
                 {
-                    text: 'View Location',
-                    onPress: () => {
-                        Alert.alert('Feature Coming Soon', 'Location viewing will be available in the next update.');
-                    },
+                    text: '🗺️ View on Map',
+                    onPress: () => openUserLocation(user),
                 },
             ]
         );
+    };
+
+    const handleSendAlertToUser = async (user) => {
+        const defaultMessage = `🚨 ALERT! I need assistance! I'm ${user.distance < 1000 ? `${user.distance}m` : `${(user.distance / 1000).toFixed(1)}km`} away from you.`;
+        
+        // Send SMS automatically without confirmation (like panic button)
+        const result = await sendAlertToUser(user, defaultMessage, userName);
+        
+        if (result.success) {
+            Alert.alert(
+                '✅ Alert Sent!', 
+                result.sentViaAutomatic 
+                    ? `Emergency SMS automatically sent to ${user.name}` 
+                    : `SMS sent to ${user.name}`
+            );
+        } else {
+            Alert.alert('❌ Error', result.error || 'Could not send alert');
+        }
+    };
+
+    const openUserLocation = (user) => {
+        const url = `https://maps.google.com/?q=${user.latitude},${user.longitude}`;
+        Linking.canOpenURL(url).then(supported => {
+            if (supported) {
+                Linking.openURL(url);
+            } else {
+                Alert.alert('Error', 'Cannot open maps');
+            }
+        });
     };
 
     const getDistanceLabel = (distance) => {
@@ -357,8 +392,9 @@ export default function CommunityScreen() {
                                                 </View>
                                             </View>
                                             <IconButton
-                                                icon="message-text"
+                                                icon="phone-message"
                                                 size={24}
+                                                iconColor={theme.colors.primary}
                                                 onPress={() => handleContactUser(user)}
                                             />
                                         </View>
@@ -403,10 +439,12 @@ export default function CommunityScreen() {
                         </Text>
                         <Text variant="bodySmall" style={{ color: isDarkMode ? '#b0b0b0' : theme.colors.onSurfaceVariant }}>
                             • Enable location sharing to be visible to other NYRA users{'\n'}
-                            • Nearby users within your selected range will appear here{'\n'}
-                            • Send SOS to all nearby users in case of emergency{'\n'}
-                            • Contact individual users for support{'\n'}
-                            • Your privacy is protected - only your approximate location is shared
+                            • Nearby users within your selected range will appear in real-time{'\n'}
+                            • Click on any user to view their location on the map{'\n'}
+                            • Send automatic alert SMS to specific users by tapping the message icon{'\n'}
+                            • Use SOS button to send automatic emergency SMS to all nearby users{'\n'}
+                            • Distance accuracy is enhanced with GPS validation (±accuracy shown){'\n'}
+                            • Your privacy is protected - only active NYRA users can see your location
                         </Text>
                     </Card.Content>
                 </Card>

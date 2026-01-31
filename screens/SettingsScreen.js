@@ -9,7 +9,6 @@ import ErrorState from '../components/ErrorState';
 import { phoneCallService } from '../services/phoneCallService';
 import { audioRecordingService } from '../services/audioRecordingService';
 import { permissionsService } from '../services/permissionsService';
-import { Audio } from 'expo-av';
 
 const sensitivityLabels = {
   0: 'Low',
@@ -34,7 +33,7 @@ export default function SettingsScreen() {
     // Cleanup sound on unmount
     return () => {
       if (sound) {
-        sound.unloadAsync();
+        sound.remove().catch(() => {});
       }
     };
   }, []);
@@ -93,29 +92,38 @@ export default function SettingsScreen() {
     }
 
     try {
-      // Unload any existing sound
+      // Stop any existing sound
       if (sound) {
-        await sound.unloadAsync();
+        try {
+          await sound.stopAsync();
+        } catch (e) {
+          console.warn('Error stopping previous audio:', e);
+        }
       }
 
       console.log('🔊 Playing recording:', recordingUri);
-      const { sound: newSound } = await Audio.Sound.createAsync(
-        { uri: recordingUri },
-        { shouldPlay: true }
-      );
+      
+      // Use expo-audio's AudioPlayer
+      const { AudioPlayer } = await import('expo-audio');
+      const newSound = new AudioPlayer({ uri: recordingUri });
       
       setSound(newSound);
+      await newSound.play();
       
-      // Unload when finished playing
-      newSound.setOnPlaybackStatusUpdate((status) => {
-        if (status.didJustFinish) {
-          newSound.unloadAsync();
+      // Auto-cleanup when finished - listen for end event
+      setTimeout(async () => {
+        if (newSound) {
+          try {
+            await newSound.remove();
+          } catch (e) {
+            console.warn('Error removing audio:', e);
+          }
           setSound(null);
         }
-      });
+      }, 60000); // Max 60 seconds
     } catch (error) {
       console.error('❌ Error playing recording:', error);
-      Alert.alert('Error', 'Failed to play the recording');
+      Alert.alert('Error', `Failed to play the recording: ${error.message}`);
     }
   };
 
